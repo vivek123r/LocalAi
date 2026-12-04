@@ -31,6 +31,15 @@ export function rgba(hex: string, alpha: number): string {
 export type SurfaceTone = 'card' | 'paper' | 'content';
 export type SurfaceIntensity = 'subtle' | 'overlay';
 
+export function resolveOverlayProtectionAlpha(
+  effective: MaterialMode,
+  dark: boolean,
+  intensity: SurfaceIntensity = 'subtle',
+): number {
+  if (intensity !== 'overlay' || effective === 'solid') return 0;
+  return effective === 'glass' ? (dark ? 0.62 : 0.72) : (dark ? 0.84 : 0.88);
+}
+
 export function resolveGlassTint(
   tone: SurfaceTone,
   intensity: SurfaceIntensity,
@@ -117,9 +126,7 @@ export function FolioSurface({
         } as unknown as ViewStyle)
     : undefined;
 
-  const nativeFallbackColor = effective === 'solid'
-    ? baseHex
-    : rgba(baseHex, alpha);
+  const overlayProtectionAlpha = resolveOverlayProtectionAlpha(effective, dark, intensity);
 
   const glassBorderOverride: ViewStyle | undefined = effective === 'glass'
     ? {
@@ -142,8 +149,10 @@ export function FolioSurface({
           backgroundColor: Platform.OS === 'web'
             ? undefined
             : NativeGlass && effective !== 'solid'
-              ? 'transparent'
-              : nativeFallbackColor,
+              ? undefined
+              : effective === 'solid'
+                ? baseHex
+                : rgba(baseHex, alpha),
         },
         style,
         Platform.OS !== 'web' && NativeGlass && effective !== 'solid'
@@ -164,6 +173,15 @@ export function FolioSurface({
           glassTint={resolveGlassTint(tone, intensity, baseHex)}
           interactive={interactive}
           grouped={grouped}
+        />
+      )}
+      {Platform.OS !== 'web' && intensity === 'overlay' && effective !== 'solid' && (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: rgba(baseHex, overlayProtectionAlpha) },
+          ]}
         />
       )}
       {children}

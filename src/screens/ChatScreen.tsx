@@ -279,19 +279,35 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
       const affirmative = pendingMatch && isAffirmativeReply(text);
       const cancelling = pendingMatch && isCancellationReply(text);
       const intent = attachedDoc || photoDraft ? { kind: 'chat' } as const : routeIntent(text);
+      const previousUserQuestion = [...orchestrator.snapshot()]
+        .reverse()
+        .find(m => m.role === 'user')?.text;
       const routed = classifyRequest(text, {
         hasDoc: !!attachedDoc,
         hasPhoto: !!photoDraft,
         persona,
         webSearchEnabled,
         webSearchMode,
+        previousUserQuestion,
       });
       if (busy || orchestrator.isGenerating || voice.status) return false;
       if (visualQuestion && !projector) {
         Alert.alert('Vision model required', 'Choose a vision-capable model for this question, or ask to read the text in the photo.');
         return false;
       }
-      if (!engineReady && !affirmative && !cancelling && routed.route !== 'command' && routed.route !== 'homework' && routed.route !== 'documents' && !attachedDoc && !photoOcr) {
+      if (
+        !engineReady &&
+        !affirmative &&
+        !cancelling &&
+        routed.route !== 'command' &&
+        routed.route !== 'homework' &&
+        routed.route !== 'documents' &&
+        routed.route !== 'weather' &&
+        routed.route !== 'web_quick' &&
+        routed.route !== 'web_deep' &&
+        !attachedDoc &&
+        !photoOcr
+      ) {
         Alert.alert('Model unavailable', modelPath ? 'The model must finish loading before you can ask this.'
           : 'Download a model for general chat. Local tools work without one.',
         modelPath ? undefined : [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose model', onPress: () => setSettings('models') }]);
@@ -397,7 +413,8 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           card: { kind: 'study', solution: sol },
         });
       } else if (routed.route === 'weather' || routed.route === 'web_quick' || routed.route === 'web_deep') {
-        const sensitive = detectSensitiveQuery(text);
+        const searchQuery = routed.searchQuery;
+        const sensitive = detectSensitiveQuery(searchQuery);
         if (sensitive.length > 0) {
           const proceed = await new Promise<boolean>(resolve => {
             Alert.alert(
@@ -417,7 +434,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           webSearchAbort.current = controller;
           try {
             setWebSearchStatus(searchMode === 'deep' ? 'Deep research: Searching…' : 'Searching…');
-            const searchRes = await runWebSearch(text, {
+            const searchRes = await runWebSearch(searchQuery, {
               enabled: true,
               mode: searchMode,
               braveApiKey: braveApiKey || undefined,
@@ -425,7 +442,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
             });
             if (cancelled() || controller.signal.aborted) return '';
             setWebSearchStatus('Reading…');
-            const prompt = formatWebEvidencePrompt(text, searchRes);
+            const prompt = formatWebEvidencePrompt(searchQuery, searchRes, routed.isCorrection);
             if (!engine) {
               return {
                 text: searchRes.results.length

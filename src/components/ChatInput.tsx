@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   BackHandler,
   Keyboard,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -171,6 +172,8 @@ export function ChatInput({
   const reduceMotion = useReduceMotion();
   const [localValue, setLocalValue] = useState(draft ?? '');
   const [trayOpen, setTrayOpen] = useState(false);
+  const [menuBottom, setMenuBottom] = useState(84);
+  const plusRef = useRef<View>(null);
   const value = draft !== undefined ? draft : localValue;
   const setValue = (next: string) => {
     if (onDraftChange) onDraftChange(next);
@@ -290,14 +293,6 @@ export function ChatInput({
 
   return (
     <View style={styles.wrap}>
-      {trayOpen && (
-        <Pressable
-          accessible={false}
-          onPress={closeTray}
-          style={styles.dismissBackdrop}
-        />
-      )}
-
       {attachment?.progress !== undefined && (
         <View style={styles.statusRow}>
           <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">
@@ -345,35 +340,49 @@ export function ChatInput({
       )}
 
       {menuAnim.mounted && hasTray && (
-        <Animated.View
-          accessibilityRole="menu"
-          style={[
-            styles.menuAnchor,
-            {
-              opacity: menuAnim.opacity,
-              transform: [{ translateY: menuAnim.translateY }, { scale: menuAnim.scale }],
-            },
-          ]}>
-          <FolioSurface borderRadius={radius.lg} tone="card" intensity="overlay" interactive style={styles.menuCard}>
-            <View style={styles.menuList}>
-              {menuEntries.map((entry, idx) => (
-                <MenuActionRow
-                  key={entry.key}
-                  entry={entry}
-                  index={idx}
-                  visible={trayOpen}
-                  reduceMotion={reduceMotion}
-                  onClose={closeTray}
-                />
-              ))}
-            </View>
-          </FolioSurface>
-        </Animated.View>
+        <Modal
+          visible
+          transparent
+          statusBarTranslucent
+          animationType="none"
+          onRequestClose={closeTray}>
+          <View style={[styles.modalHost, { paddingBottom: menuBottom }]}>
+            <Pressable
+              accessible={false}
+              onPress={closeTray}
+              style={styles.dismissBackdrop}
+            />
+            <Animated.View
+              accessibilityRole="menu"
+              style={[
+                styles.menuAnchor,
+                {
+                  opacity: menuAnim.opacity,
+                  transform: [{ translateY: menuAnim.translateY }, { scale: menuAnim.scale }],
+                },
+              ]}>
+              <FolioSurface borderRadius={radius.lg} tone="card" intensity="overlay" interactive style={styles.menuCard}>
+                <View style={styles.menuList}>
+                  {menuEntries.map((entry, idx) => (
+                    <MenuActionRow
+                      key={entry.key}
+                      entry={entry}
+                      index={idx}
+                      visible={trayOpen}
+                      reduceMotion={reduceMotion}
+                      onClose={closeTray}
+                    />
+                  ))}
+                </View>
+              </FolioSurface>
+            </Animated.View>
+          </View>
+        </Modal>
       )}
 
       <View style={styles.composerRow}>
         {hasTray && (
-          <Animated.View style={{ transform: [{ scale: plusPress.scale }] }}>
+          <Animated.View ref={plusRef} style={{ transform: [{ scale: plusPress.scale }] }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={trayOpen ? 'Close actions' : 'Attach or open tools'}
@@ -381,7 +390,19 @@ export function ChatInput({
               disabled={generating}
               onPressIn={plusPress.onPressIn}
               onPressOut={plusPress.onPressOut}
-              onPress={() => { tactile('selection'); setTrayOpen(v => !v); }}
+              onPress={() => {
+                tactile('selection');
+                if (!trayOpen && plusRef.current?.measureInWindow) {
+                  plusRef.current.measureInWindow((_x, y) => {
+                    if (Number.isFinite(y) && y > 0) {
+                      setMenuBottom(Math.max(76, height - y + 10));
+                    }
+                    setTrayOpen(true);
+                  });
+                } else {
+                  setTrayOpen(v => !v);
+                }
+              }}
               style={({ pressed }) => [styles.plusWrap, pressed && styles.pressedFade]}>
               <FolioSurface borderRadius={22} tone="card" interactive grouped style={[styles.plusBtn, (trayOpen || attachment?.active) && styles.plusBtnActive]}>
                 <Animated.View style={{ transform: [{ rotate: plusRotation }] }}>
@@ -480,15 +501,15 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     backgroundColor: 'transparent',
     zIndex: 20,
   },
+  modalHost: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 14,
+  },
   dismissBackdrop: {
-    position: 'absolute',
-    top: -2000,
-    left: -120,
-    right: -120,
-    bottom: -120,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: palette.scrim,
-    opacity: 0.62,
-    zIndex: 25,
+    opacity: 0.65,
   },
   menuAnchor: {
     alignSelf: 'flex-start',

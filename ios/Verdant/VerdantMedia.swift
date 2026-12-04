@@ -857,6 +857,14 @@ private final class VerdantMaterialView: UIView {
     NotificationCenter.default.removeObserver(self)
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil {
+      refresh()
+      setNeedsLayout()
+    }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     effectView?.frame = bounds

@@ -1,9 +1,12 @@
-import { classifyRequest } from '../src/agent/router';
+import { classifyRequest, isExplicitWebSearchRequest } from '../src/agent/router';
+import { resolveOverlayProtectionAlpha } from '../src/components/FolioSurface';
+import { isCancellationReply } from '../src/services/chatCommands';
 import { solveHomework } from '../src/services/homework';
 import {
   clearWebSearchCache,
   decomposeQuery,
   detectSensitiveQuery,
+  formatWebEvidencePrompt,
   getWebSearchCacheSize,
   isSafePublicHttpsUrl,
   runWebSearch,
@@ -139,5 +142,61 @@ describe('Verdant Intelligence router, homework solver & SearchService v2', () =
     await expect(runWebSearch('Aborted query', {
       enabled: true, signal: ac.signal, fetchImpl: mockFetch as unknown as typeof fetch, now: t0,
     })).rejects.toThrow('cancelled');
+  });
+
+  it('guarantees readable overlay backing alpha in Light & Dark modes when native glass falls back', () => {
+    expect(resolveOverlayProtectionAlpha('glass', true, 'overlay')).toBeGreaterThanOrEqual(0.6);
+    expect(resolveOverlayProtectionAlpha('glass', false, 'overlay')).toBeGreaterThanOrEqual(0.7);
+    expect(resolveOverlayProtectionAlpha('frosted', true, 'overlay')).toBeGreaterThanOrEqual(0.84);
+    expect(resolveOverlayProtectionAlpha('frosted', false, 'overlay')).toBeGreaterThanOrEqual(0.84);
+    expect(resolveOverlayProtectionAlpha('glass', true, 'subtle')).toBe(0);
+  });
+
+  it('routes explicit & follow-up natural-language search requests without enabling persistent search', async () => {
+    expect(isExplicitWebSearchRequest('Search the web for Jensen Huang')).toBe(true);
+    expect(isExplicitWebSearchRequest('No, use web search')).toBe(true);
+    expect(isExplicitWebSearchRequest('Verify that information')).toBe(true);
+
+    const direct = classifyRequest('Search the web for Jensen Huang', {
+      hasDoc: false, hasPhoto: false, persona: 'general', webSearchEnabled: false, webSearchMode: 'quick',
+    });
+    expect(direct.route).toBe('web_quick');
+    if (direct.route === 'web_quick') {
+      expect(direct.searchQuery).toBe('Jensen Huang');
+      expect(direct.ephemeralSearch).toBe(true);
+    }
+
+    const followUp = classifyRequest('No, use web search', {
+      hasDoc: false,
+      hasPhoto: false,
+      persona: 'general',
+      webSearchEnabled: false,
+      webSearchMode: 'quick',
+      previousUserQuestion: 'Who is Jensen Huang?',
+    });
+    expect(followUp.route).toBe('web_quick');
+    if (followUp.route === 'web_quick') {
+      expect(followUp.searchQuery).toBe('Who is Jensen Huang?');
+      expect(followUp.ephemeralSearch).toBe(true);
+      expect(followUp.isCorrection).toBe(true);
+    }
+
+    expect(isCancellationReply('Cancel')).toBe(true);
+
+    const wikiFetch = jest.fn(async (url: string) => {
+      if (url.includes('en.wikipedia.org/w/api.php')) {
+        return { ok: true, text: async () => JSON.stringify({ query: { search: [{ title: 'Jensen Huang', snippet: 'CEO of Nvidia', timestamp: '2026-12-01T00:00:00Z' }] } }) };
+      }
+      if (url.includes('en.wikipedia.org/api/rest_v1/page/summary')) {
+        return { ok: true, text: async () => JSON.stringify({ extract: 'Jensen Huang is the co-founder, president, and CEO of Nvidia.', timestamp: '2026-12-01T00:00:00Z' }) };
+      }
+      return { ok: true, text: async () => JSON.stringify({}) };
+    });
+
+    const res = await runWebSearch('Who is Jensen Huang?', { enabled: true, mode: 'quick', fetchImpl: wikiFetch as unknown as typeof fetch });
+    expect(res.results[0].snippet).toContain('CEO of Nvidia');
+    const correctionPrompt = formatWebEvidencePrompt('Who is Jensen Huang?', res, true);
+    expect(correctionPrompt).toContain('The user challenged the earlier answer');
+    expect(correctionPrompt).toContain('CEO of Nvidia');
   });
 });
